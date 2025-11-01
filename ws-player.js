@@ -84,23 +84,32 @@ class Player {
         this.onready();
     }
 
-    constructor(ms, ws, mime, substream, onready) {
+    constructor(ms_type, ms, ws, mime, substream, onready) {
         // ms
-        ms.addEventListener('sourceopen',
-            function () {
-                if (this.source_buffer) {
-                    return;
-                }
-                this.source_buffer = ms.addSourceBuffer(mime);
-                this.source_buffer.addEventListener("updateend", this.on_packet.bind(this));
-                this.source_buffer.addEventListener("error", this.on_source_error.bind(this));
-            }.bind(this)
-        );
-        ms.addEventListener('sourceclose',
-            function () {
-                this.source_buffer = undefined;
-            }.bind(this)
-        );
+        if (ms_type === 'MediaSource') {
+            ms.addEventListener('sourceopen',
+                function () {
+                    if (this.source_buffer) {
+                        return;
+                    }
+                    this.source_buffer = ms.addSourceBuffer(mime);
+                    this.source_buffer.addEventListener("updateend", this.on_packet.bind(this));
+                    this.source_buffer.addEventListener("error", this.on_source_error.bind(this));
+                }.bind(this)
+            );
+            ms.addEventListener('sourceclose',
+                function () {
+                    this.source_buffer = undefined;
+                }.bind(this)
+            );
+        } else {
+            await new Promise((resolve) => {
+                video.src = URL.createObjectURL(source);
+                source.addEventListener("sourceopen", resolve, { once: true });
+                document.body.appendChild(video);
+            });
+        }
+
         this.ms = ms;
 
         // ws
@@ -140,10 +149,13 @@ class Player {
 
 function create_media_source(video) {
     let MS = null;
+    let ms_type = null;
     if (window.MediaSource) {
         MS = window.MediaSource;
+        ms_type = 'MediaSource';
     } else if (window.ManagedMediaSource) {
         MS = window.ManagedMediaSource;
+        ms_type = 'ManagedMediaSource';
     }
     if (!MS) {
         log_err("MediaSource API is not available in this browser.");
@@ -171,7 +183,8 @@ function create_media_source(video) {
         URL.revokeObjectURL(video.src);
     }
     video.src = window.URL.createObjectURL(ms);
-    return [ms, mime];
+    video.type = "video/mp4";
+    return [ms_type, ms, mime];
 }
 
 function build_ws_url(host, user, pass, insecure) {
@@ -179,12 +192,12 @@ function build_ws_url(host, user, pass, insecure) {
     return protocol + '://' + encodeURIComponent(user) + ':' + encodeURIComponent(pass) + '@' + host + '/ws';
 }
 
-function create_player_from_element(e, onready) {
+function create_player_from_element(video, onready) {
     const result = create_media_source(e);
     if (!result) {
         return null;
     }
-    const [ms, mime] = result;
+    const [ms_type, ms, mime] = result;
     const host = e.getAttribute('host');
     const user = e.getAttribute('user');
     const pass = e.getAttribute('pass');
@@ -193,13 +206,13 @@ function create_player_from_element(e, onready) {
     const WS = typeof ReconnectingWebSocket !== "undefined" ? ReconnectingWebSocket : WebSocket;
     const ws = new WS(ws_url);
     const substream = e.getAttribute('substream') ?? '12';
-    return new Player(ms, ws, mime, substream, onready);
+    return new Player(ms_type, ms, ws, mime, substream, onready);
 }
 
 document.addEventListener("DOMContentLoaded", () => {
     const elements = document.querySelectorAll(".instar-ws");
-    for (const e of elements) {
-        const player = create_player_from_element(e, function () {
+    for (const video of elements) {
+        const player = create_player_from_element(video, function () {
             player.start();
         });
         e.ctrl = player;
